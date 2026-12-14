@@ -9,6 +9,7 @@ from pathlib import Path
 
 from paygate_lab import __version__
 from paygate_lab.chaos import ChaosConfig, default_events, run_scenario
+from paygate_lab.fuzz import fuzz
 from paygate_lab.signing import sign, verify
 
 SCENARIOS = {
@@ -118,6 +119,22 @@ def _cmd_demo(args: argparse.Namespace) -> int:
     return 0 if all_passed else 1
 
 
+def _cmd_fuzz(args: argparse.Namespace) -> int:
+    report = fuzz(args.iterations, args.start)
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    else:
+        print(
+            f"fuzz {report['iterations']} seeds from {report['start_seed']}: "
+            f"passed={report['passed']} complete={report['completed']} incomplete={report['incomplete']} "
+            f"failures={len(report['failures'])}"
+        )
+        for failure in report["failures"]:
+            print(f"  seed {failure['seed']}: "
+                  + ", ".join(item["name"] for item in failure["failed_invariants"]))
+    return 0 if report["passed"] else 1
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     from paygate_lab.api import create_app
 
@@ -163,6 +180,12 @@ def build_parser() -> argparse.ArgumentParser:
     demo_parser = sub.add_parser("demo", help="run every scenario and print a matrix")
     demo_parser.add_argument("--json", action="store_true")
     demo_parser.set_defaults(func=_cmd_demo)
+
+    fuzz_parser = sub.add_parser("fuzz", help="run seeded invariant fuzzing across scenarios")
+    fuzz_parser.add_argument("--iterations", type=int, default=100)
+    fuzz_parser.add_argument("--start", type=int, default=0)
+    fuzz_parser.add_argument("--json", action="store_true")
+    fuzz_parser.set_defaults(func=_cmd_fuzz)
 
     serve_parser = sub.add_parser("serve", help="run the local webhook receiver")
     serve_parser.add_argument("--host", default="127.0.0.1")

@@ -89,6 +89,59 @@ def parse_header(header: str | None) -> tuple[int, str] | None:
     return int(match.group(1)), match.group(2)
 
 
+class SecretRing:
+    """Active + retiring secrets, so rotation never rejects in-flight webhooks."""
+
+    def __init__(self, active: str | bytes, previous: list | None = None, *, max_previous: int = 2) -> None:
+        if max_previous < 0:
+            raise ValueError("max_previous must be non-negative")
+        self._active = _secret_bytes(active)
+        self._previous = [_secret_bytes(secret) for secret in (previous or [])][:max_previous]
+        self.max_previous = max_previous
+
+    @property
+    def active(self) -> bytes:
+        return self._active
+
+    @property
+    def previous(self) -> list[bytes]:
+        return list(self._previous)
+
+    @property
+    def secrets(self) -> list[bytes]:
+        return [self._active, *self._previous]
+
+    def sign(self, body: bytes, *, timestamp: int | None = None, now: float | None = None) -> str:
+        return sign(self._active, body, timestamp=timestamp, now=now)
+
+    def verify(
+        self,
+        header: str | None,
+        body: bytes,
+        *,
+        now: float | None = None,
+        tolerance_past: int = DEFAULT_TOLERANCE_PAST,
+        tolerance_future: int = DEFAULT_TOLERANCE_FUTURE,
+    ) -> VerifyResult:
+        return verify(
+            self.secrets,
+            header,
+            body,
+            now=now,
+            tolerance_past=tolerance_past,
+            tolerance_future=tolerance_future,
+        )
+
+    def rotate(self, new_secret: str | bytes) -> list[bytes]:
+        """Promote a new active secret; the old one keeps verifying temporarily."""
+        candidate = _secret_bytes(new_secret)
+        if candidate == self._active:
+            return self.secrets
+        self._previous = [self._active, *self._previous][: self.max_previous]
+        self._active = candidate
+        return self.secrets
+
+
 def verify(
     secrets: str | bytes | list | tuple,
     header: str | None,

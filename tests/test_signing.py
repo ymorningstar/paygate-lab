@@ -1,6 +1,7 @@
 import pytest
 
 from paygate_lab.signing import (
+    SecretRing,
     compute_signature,
     parse_header,
     sign,
@@ -104,6 +105,35 @@ def test_parse_header_shape():
     assert parse_header(f"t={TS},v1={'a' * 64}") == (TS, "a" * 64)
     assert parse_header(None) is None
     assert parse_header("t=1,v1=deadbeef") is None
+
+
+def test_secret_ring_rotation_keeps_old_headers_valid():
+    ring = SecretRing(SECRET)
+    old_header = ring.sign(BODY, timestamp=TS)
+    assert ring.verify(old_header, BODY, now=TS).secret_index == 0
+
+    ring.rotate("whsec_lab_secondary")
+    assert ring.active == b"whsec_lab_secondary"
+    assert ring.verify(old_header, BODY, now=TS).secret_index == 1
+
+    new_header = ring.sign(BODY, timestamp=TS)
+    result = ring.verify(new_header, BODY, now=TS)
+    assert result.valid is True
+    assert result.secret_index == 0
+
+
+def test_secret_ring_drops_the_oldest_after_max_previous():
+    ring = SecretRing("s1", max_previous=1)
+    header_s1 = ring.sign(BODY, timestamp=TS)
+    ring.rotate("s2")
+    ring.rotate("s3")
+    assert ring.previous == [b"s2"]
+    assert ring.verify(header_s1, BODY, now=TS).reason == "bad_signature"
+    assert ring.rotate("s3") == ring.secrets  # rotating to the active secret is a no-op
+    with pytest.raises(ValueError):
+        SecretRing("s1", max_previous=-1)
+    with pytest.raises(ValueError):
+        SecretRing("s1", previous=[""])
 
 
 def test_verify_result_payload():
