@@ -100,9 +100,11 @@ applied, ignored, deduped) and a pass/fail invariant list.
 ## Interfaces
 
 - CLI `paygate sign / verify / simulate / demo`.
-- FastAPI receiver `POST /webhooks/payments` with signature header, idempotency
-  key, and body validation, plus `GET /healthz` and `POST /api/payments` for the
-  demo flow.
+- FastAPI receiver `POST /webhooks/payments`: the signed JSON body must carry an
+  `event_id`; the server derives the idempotency key from that signed value (a
+  client `Idempotency-Key` header is accepted only if it matches, and never
+  grants authority). Bodies are capped at 1 MB. Plus `GET /healthz`,
+  `POST /api/payments`, and `GET /api/payments/{id}` for the demo flow.
 - Pure-Python core with no third-party runtime dependency; FastAPI/uvicorn are an
   optional `server` extra.
 

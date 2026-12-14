@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,server]"
+          pip install ruff==0.17.7
+      - name: Lint
+        run: ruff check src tests scripts
+      - name: Test
+        run: python -m pytest -q
+      - name: Benchmark smoke
+        run: python scripts/benchmark.py
+      - name: CLI smoke
+        run: |
+          paygate demo
+          paygate fuzz --iterations 50
+          header=$(paygate sign --secret lab_webhook_secret_2026 --body '{"event_id":"evt_1","kind":"void","payment_id":"pay_1","amount_minor":100}' --timestamp 1700000000)
+          paygate verify --secret lab_webhook_secret_2026 --header "$header" --body '{"event_id":"evt_1","kind":"void","payment_id":"pay_1","amount_minor":100}' --now 1700000010
