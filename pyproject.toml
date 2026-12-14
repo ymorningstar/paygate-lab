@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paygate-lab"
+version = "0.1.0"
+description = "Deterministic payment-webhook HMAC, replay-window, and idempotency chaos lab."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Youssif Abdelfattah", email = "ymorningstar@users.noreply.github.com" }]
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+server = ["fastapi>=0.115", "uvicorn>=0.30"]
+dev = ["pytest>=8.0", "httpx>=0.27", "fastapi>=0.115"]
+
+[project.scripts]
+paygate = "paygate_lab.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/ymorningstar/paygate-lab"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paygate_lab"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
