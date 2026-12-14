@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from fastapi import FastAPI, Header, HTTPException, Request, Response
+from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from paygate_lab import __version__
@@ -15,6 +15,7 @@ from paygate_lab.signing import verify
 from paygate_lab.store import IdempotencyStore
 
 CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+MAX_BODY_BYTES = 1_000_000
 
 
 class CreatePaymentRequest(BaseModel):
@@ -64,11 +65,12 @@ def create_app(
     @app.post("/webhooks/payments")
     async def webhook(
         request: Request,
-        response: Response,
         x_paygate_signature: str | None = Header(default=None),
         idempotency_key: str | None = Header(default=None),
     ) -> dict:
         body = await request.body()
+        if len(body) > MAX_BODY_BYTES:
+            raise HTTPException(status_code=413, detail="body_too_large")
         checked = verify(
             secret,
             x_paygate_signature,
@@ -78,8 +80,6 @@ def create_app(
         )
         if not checked.valid:
             raise HTTPException(status_code=401, detail=f"signature_{checked.reason}")
-        if not idempotency_key:
-            raise HTTPException(status_code=400, detail="missing_idempotency_key")
 
         try:
             payload = json.loads(body)
@@ -91,24 +91,32 @@ def create_app(
         action = payload.get("kind")
         payment_id = payload.get("payment_id")
         amount = payload.get("amount_minor")
+        event_id = payload.get("event_id")
         if action not in ("authorize", "capture", "void", "refund"):
             raise HTTPException(status_code=400, detail="unknown_event_kind")
         if not isinstance(payment_id, str) or not payment_id:
             raise HTTPException(status_code=400, detail="invalid_payment_id")
+        if not isinstance(event_id, str) or not 1 <= len(event_id) <= 180:
+            raise HTTPException(status_code=400, detail="invalid_event_id")
+
+        # The idempotency key comes from the signed payload, never from the
+        # header: otherwise an attacker could replay a valid signed event with a
+        # fresh Idempotency-Key and cause a second side effect. The header is
+        # accepted for gateway compatibility but carries no authority.
+        derived_key = f"event:{event_id}"
+        if idempotency_key is not None and idempotency_key != derived_key:
+            raise HTTPException(status_code=400, detail="idempotency_key_mismatch")
 
         try:
-            result = service.execute(
+            return service.execute(
                 action,
                 payment_id,
-                idempotency_key,
+                derived_key,
                 amount,
                 request_bytes=body,
             )
         except PaymentError as exc:
             status = 409 if exc.code in ("idempotency_conflict", "idempotency_in_progress", "invalid_transition") else 404
             raise HTTPException(status_code=status, detail=exc.code) from exc
-
-        response.status_code = 200
-        return result
 
     return app

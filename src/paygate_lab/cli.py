@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from paygate_lab import __version__
@@ -83,7 +84,7 @@ def _cmd_simulate(args: argparse.Namespace) -> int:
         "duplicate_rate": args.duplicate_rate,
         "drop_rate": args.drop_rate,
     }
-    config = ChaosConfig(**{**config.__dict__, **{k: v for k, v in overrides.items() if v is not None}})
+    config = replace(config, **{key: value for key, value in overrides.items() if value is not None})
     events = default_events(args.amount_minor, args.refund_minor)
     report = run_scenario(config, events, amount_minor=args.amount_minor)
     if args.json:

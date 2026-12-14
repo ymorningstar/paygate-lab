@@ -17,20 +17,34 @@ def client():
         yield test_client
 
 
-def post_webhook(client, payload: dict, key: str, *, secret: str = SECRET, timestamp: int | None = None):
+def post_webhook(
+    client,
+    payload: dict,
+    *,
+    secret: str = SECRET,
+    timestamp: int | None = None,
+    idempotency_header: str | None = None,
+):
     body = json.dumps(payload, separators=(",", ":")).encode()
     header = sign(secret, body, timestamp=timestamp or int(time.time()))
-    return client.post(
-        "/webhooks/payments",
-        content=body,
-        headers={"X-Paygate-Signature": header, "Idempotency-Key": key},
-    )
+    headers = {"X-Paygate-Signature": header}
+    if idempotency_header is not None:
+        headers["Idempotency-Key"] = idempotency_header
+    return client.post("/webhooks/payments", content=body, headers=headers)
 
 
 def create_payment(client, payment_id="pay_1", amount=5000):
     return client.post("/api/payments", json={
         "payment_id": payment_id, "amount_minor": amount, "currency": "USD",
     })
+
+
+def authorize_payload(event_id="evt_auth_1", amount=5000):
+    return {"event_id": event_id, "kind": "authorize", "payment_id": "pay_1", "amount_minor": amount}
+
+
+def capture_payload(event_id="evt_cap_1", amount=5000):
+    return {"event_id": event_id, "kind": "capture", "payment_id": "pay_1", "amount_minor": amount}
 
 
 def test_health_and_payment_creation(client):
@@ -54,66 +68,85 @@ def test_currency_and_amount_validation(client):
 
 def test_webhook_authorize_and_replay(client):
     create_payment(client)
-    payload = {"kind": "authorize", "payment_id": "pay_1", "amount_minor": 5000}
-    first = post_webhook(client, payload, "key-1")
+    payload = authorize_payload()
+    first = post_webhook(client, payload)
     assert first.status_code == 200
     assert first.json()["replayed"] is False
     assert first.json()["payment"]["state"] == "authorized"
 
-    replay = post_webhook(client, payload, "key-1")
+    # The key comes from the signed event_id, so a replay with no header (or a
+    # different one) still lands on the stored result.
+    replay = post_webhook(client, payload)
     assert replay.status_code == 200
     assert replay.json()["replayed"] is True
     assert replay.json()["payment"]["version"] == first.json()["payment"]["version"]
 
+    assert post_webhook(client, payload, idempotency_header="event:evt_auth_1").json()["replayed"] is True
     assert client.get("/healthz").json()["keys"] == 1
+
+
+def test_mismatched_idempotency_header_is_rejected(client):
+    create_payment(client)
+    response = post_webhook(client, authorize_payload(), idempotency_header="something-else")
+    assert response.status_code == 400
+    assert response.json()["detail"] == "idempotency_key_mismatch"
 
 
 def test_webhook_conflict_and_out_of_order(client):
     create_payment(client)
-    authorize = {"kind": "authorize", "payment_id": "pay_1", "amount_minor": 5000}
-    capture = {"kind": "capture", "payment_id": "pay_1", "amount_minor": 5000}
+    capture = capture_payload()
 
-    assert post_webhook(client, capture, "key-capture").status_code == 409  # not authorized yet
-    assert post_webhook(client, authorize, "key-auth").status_code == 200
-    assert post_webhook(client, capture, "key-capture").status_code == 200
-    assert post_webhook(client, authorize, "key-auth").json()["replayed"] is True
+    assert post_webhook(client, capture).status_code == 409  # not authorized yet
+    assert post_webhook(client, authorize_payload()).status_code == 200
+    assert post_webhook(client, capture).status_code == 200
+    assert post_webhook(client, authorize_payload()).json()["replayed"] is True
 
-    changed = {"kind": "authorize", "payment_id": "pay_1", "amount_minor": 4000}
-    assert post_webhook(client, changed, "key-auth").status_code == 409
+    changed = authorize_payload(amount=4000)
+    conflict = post_webhook(client, changed)
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"] == "idempotency_conflict"
 
 
 def test_webhook_auth_failures(client):
     create_payment(client)
-    payload = {"kind": "authorize", "payment_id": "pay_1", "amount_minor": 5000}
+    payload = authorize_payload()
 
-    bad = post_webhook(client, payload, "key-1", secret="wrong")
+    bad = post_webhook(client, payload, secret="wrong")
     assert bad.status_code == 401
     assert "bad_signature" in bad.json()["detail"]
 
-    header = sign(SECRET, b"{}", timestamp=int(time.time()))
-    resp = client.post("/webhooks/payments", content=b"{}", headers={
-        "X-Paygate-Signature": header,
-    })
-    assert resp.status_code == 400
-    assert resp.json()["detail"] == "missing_idempotency_key"
+    expired = post_webhook(client, payload, timestamp=int(time.time()) - 400)
+    assert expired.status_code == 401
+    assert "timestamp_expired" in expired.json()["detail"]
 
-    assert post_webhook(client, payload, "key-2", timestamp=int(time.time()) - 400).status_code == 401
+    header = sign(SECRET, b"{}", timestamp=int(time.time()))
+    resp = client.post("/webhooks/payments", content=b"{}", headers={"X-Paygate-Signature": header})
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "unknown_event_kind"
 
 
 def test_webhook_payload_validation(client):
     create_payment(client)
-    assert post_webhook(client, {"kind": "teleport", "payment_id": "pay_1"}, "k1").status_code == 400
-    assert post_webhook(client, {"kind": "authorize"}, "k2").status_code == 400
+    assert post_webhook(client, {"event_id": "e1", "kind": "teleport", "payment_id": "pay_1"}).status_code == 400
+    assert post_webhook(client, {"event_id": "e2", "kind": "authorize"}).status_code == 400
+    assert post_webhook(client, {"kind": "authorize", "payment_id": "pay_1"}).status_code == 400
+    assert post_webhook(client, authorize_payload(event_id="e" * 181)).status_code == 400
 
     body = b"{not json"
     header = sign(SECRET, body, timestamp=int(time.time()))
-    resp = client.post("/webhooks/payments", content=body, headers={
-        "X-Paygate-Signature": header, "Idempotency-Key": "k3",
-    })
+    resp = client.post("/webhooks/payments", content=body, headers={"X-Paygate-Signature": header})
     assert resp.status_code == 400
     assert resp.json()["detail"] == "invalid_json"
 
 
+def test_webhook_rejects_oversized_bodies(client):
+    body = b"{" + b"x" * 1_000_001
+    header = sign(SECRET, body, timestamp=int(time.time()))
+    resp = client.post("/webhooks/payments", content=body, headers={"X-Paygate-Signature": header})
+    assert resp.status_code == 413
+
+
 def test_webhook_unknown_payment(client):
-    payload = {"kind": "authorize", "payment_id": "ghost", "amount_minor": 100}
-    assert post_webhook(client, payload, "k1").status_code == 404
+    payload = authorize_payload()
+    payload["payment_id"] = "ghost"
+    assert post_webhook(client, payload).status_code == 404

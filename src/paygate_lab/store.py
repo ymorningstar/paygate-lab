@@ -91,6 +91,13 @@ class IdempotencyStore:
     def _now(self) -> int:
         return int(self._clock())
 
+    def _rollback_quietly(self) -> None:
+        if self._conn.in_transaction:
+            try:
+                self._conn.execute("ROLLBACK")
+            except sqlite3.OperationalError:
+                pass
+
     def close(self) -> None:
         with self._lock:
             self._conn.close()
@@ -143,7 +150,7 @@ class IdempotencyStore:
                 conn.execute("COMMIT")
                 return BeginResult("in_progress")
             except Exception:
-                conn.execute("ROLLBACK")
+                self._rollback_quietly()
                 raise
 
     def complete(self, key: str, status_code: int, response: str) -> None:
@@ -168,8 +175,7 @@ class IdempotencyStore:
                     raise LookupError(f"no in-progress record for key {key!r}")
                 conn.execute("COMMIT")
             except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_quietly()
                 raise
 
     def abort(self, key: str) -> None:
@@ -188,8 +194,7 @@ class IdempotencyStore:
                     raise LookupError(f"no in-progress record for key {key!r}")
                 conn.execute("COMMIT")
             except Exception:
-                if conn.in_transaction:
-                    conn.execute("ROLLBACK")
+                self._rollback_quietly()
                 raise
 
     def get(self, key: str) -> Record | None:
