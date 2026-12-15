@@ -8,6 +8,10 @@
 ![HMAC-SHA256](https://img.shields.io/badge/HMAC--SHA256-replay%20window-2ea44f.svg)
 ![Core: stdlib only](https://img.shields.io/badge/core-stdlib%20only-brightgreen.svg)
 
+![Live Demo](docs/demo.gif)
+
+*Recorded from a real run: Four real chaos scenarios with invariant results.*
+
 Two things break payment webhooks in production, and neither is exotic:
 
 1. **The same event is delivered twice** (gateway retry, network retry, a queue
