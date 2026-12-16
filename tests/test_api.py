@@ -150,3 +150,16 @@ def test_webhook_unknown_payment(client):
     payload = authorize_payload()
     payload["payment_id"] = "ghost"
     assert post_webhook(client, payload).status_code == 404
+
+
+def test_create_app_requires_a_secret(monkeypatch):
+    monkeypatch.delenv("PAYGATE_SECRET", raising=False)
+    with pytest.raises(ValueError, match="PAYGATE_SECRET"):
+        create_app(store_path=":memory:")
+
+
+def test_create_app_reads_secret_from_environment(monkeypatch):
+    monkeypatch.setenv("PAYGATE_SECRET", SECRET)
+    app = create_app(store_path=":memory:")
+    with TestClient(app) as env_client:
+        assert env_client.get("/healthz").status_code == 200

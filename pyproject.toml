@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "paygate-lab"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic payment-webhook HMAC, replay-window, and idempotency chaos lab."
 readme = "README.md"
 license = { text = "MIT" }

@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from paygate_lab import __version__
-from paygate_lab.chaos import LAB_SECRET
 from paygate_lab.payments import PaymentError, PaymentService
 from paygate_lab.signing import verify
 from paygate_lab.store import IdempotencyStore
@@ -34,10 +34,14 @@ class CreatePaymentRequest(BaseModel):
 def create_app(
     *,
     store_path: str = ":memory:",
-    secret: str = LAB_SECRET,
+    secret: str | None = None,
     tolerance_past: int = 300,
     tolerance_future: int = 60,
 ) -> FastAPI:
+    if secret is None:
+        secret = os.environ.get("PAYGATE_SECRET")
+    if not secret:
+        raise ValueError("no webhook secret: pass secret= or set PAYGATE_SECRET")
     store = IdempotencyStore(store_path)
     service = PaymentService(store)
     app = FastAPI(title="paygate-lab", version=__version__)

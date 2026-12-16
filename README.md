@@ -12,6 +12,8 @@
 
 *Recorded from a real run: Four real chaos scenarios with invariant results.*
 
+**Windows download:** the one-file `paygate.exe` on [Releases](https://github.com/ymorningstar/paygate-lab/releases/latest) needs no Python install and runs `simulate`, `fuzz`, `demo`, and the FastAPI `serve` edge.
+
 Two things break payment webhooks in production, and neither is exotic:
 
 1. **The same event is delivered twice** (gateway retry, network retry, a queue
@@ -180,7 +182,7 @@ Tests and benchmarks: `pip install -e ".[dev,server]"`, then `python -m pytest -
 | `paygate simulate --scenario clean\|chaotic\|lossy\|tampered [--seed N] [--json]` | one hostile run |
 | `paygate fuzz [--iterations N] [--start S] [--json]` | seeded invariant fuzzing |
 | `paygate demo [--json]` | all four scenarios as a matrix |
-| `paygate serve [--host H] [--port P] [--store PATH]` | local receiver (default 127.0.0.1:8091) |
+| `paygate serve [--host H] [--port P] [--store PATH] [--secret S]` | local receiver (default 127.0.0.1:8091; secret from flag, `PAYGATE_SECRET`, or a generated per-user file) |
 
 `simulate` and `fuzz` exit non-zero if any invariant fails; `fuzz` is suitable as
 a CI gate. `--duplicate-rate`, `--drop-rate`, and `--seed` override the chosen
@@ -188,7 +190,18 @@ scenario.
 
 ## HTTP edge
 
-`paygate serve` (defaults to the lab secret `lab_webhook_secret_2026`):
+There is no built-in signing secret. Pick one and share it with the server and
+the signer through `--secret` or the `PAYGATE_SECRET` environment variable. If
+neither is provided, `paygate serve` generates a random 256-bit secret on first
+run, persists it to `~/.paygate/webhook.secret` (user-only permissions), and
+prints the path:
+
+```powershell
+$env:PAYGATE_SECRET = "choose-a-long-random-secret"
+paygate serve
+# or: paygate serve --secret "choose-a-long-random-secret"
+# or: let it generate and persist one, then read %USERPROFILE%\.paygate\webhook.secret
+```
 
 ```powershell
 $created = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8091/api/payments `
@@ -196,7 +209,7 @@ $created = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8091/api/payment
   -Body '{"payment_id":"pay_lab_001","amount_minor":12500,"currency":"USD"}'
 
 $body = '{"event_id":"evt_auth_001","kind":"authorize","payment_id":"pay_lab_001","amount_minor":12500}'
-$header = (paygate sign --secret lab_webhook_secret_2026 --body $body).Trim()
+$header = (paygate sign --secret $env:PAYGATE_SECRET --body $body).Trim()
 
 $result = Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8091/webhooks/payments `
   -ContentType 'application/json' `

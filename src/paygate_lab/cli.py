@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import secrets
+import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -135,10 +138,45 @@ def _cmd_fuzz(args: argparse.Namespace) -> int:
     return 0 if report["passed"] else 1
 
 
+SECRET_FILE = Path.home() / ".paygate" / "webhook.secret"
+
+
+def resolve_serve_secret(secret: str | None) -> str:
+    """Resolve the webhook signing secret without ever shipping a built-in one.
+
+    Order: explicit ``--secret`` flag, ``PAYGATE_SECRET`` environment variable,
+    then a per-user secret generated once and persisted to ``~/.paygate/webhook.secret``.
+    """
+    if secret:
+        return secret
+    from_env = os.environ.get("PAYGATE_SECRET")
+    if from_env:
+        return from_env
+    if SECRET_FILE.exists():
+        stored = SECRET_FILE.read_text(encoding="utf-8").strip()
+        if stored:
+            print(f"using persisted webhook secret from {SECRET_FILE}", file=sys.stderr)
+            return stored
+    generated = secrets.token_hex(32)
+    SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
+    SECRET_FILE.write_text(generated + "\n", encoding="utf-8")
+    try:
+        SECRET_FILE.chmod(0o600)
+    except OSError:
+        pass
+    print(
+        f"generated a new webhook secret and saved it to {SECRET_FILE}\n"
+        f"pass it to signers with --secret, set PAYGATE_SECRET in the environment, "
+        f"or read the file",
+        file=sys.stderr,
+    )
+    return generated
+
+
 def _cmd_serve(args: argparse.Namespace) -> int:
     from paygate_lab.api import create_app
 
-    app = create_app(store_path=args.store, secret=args.secret)
+    app = create_app(store_path=args.store, secret=resolve_serve_secret(args.secret))
     try:
         import uvicorn
     except ImportError:
@@ -191,7 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8091)
     serve_parser.add_argument("--store", default=":memory:")
-    serve_parser.add_argument("--secret", default="lab_webhook_secret_2026")
+    serve_parser.add_argument("--secret", default=None, help="webhook secret (otherwise PAYGATE_SECRET or a generated per-user file)")
     serve_parser.set_defaults(func=_cmd_serve)
     return parser
 

@@ -89,3 +89,29 @@ def test_tampered_scenario_rejects_deliveries(capsys):
     assert entrypoint(["simulate", "--scenario", "tampered", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["counts"]["rejected"] > 0
+
+
+def test_serve_secret_is_generated_then_persisted(tmp_path, monkeypatch, capsys):
+    from paygate_lab.cli import resolve_serve_secret
+
+    monkeypatch.delenv("PAYGATE_SECRET", raising=False)
+    secret_file = tmp_path / "paygate" / "webhook.secret"
+    monkeypatch.setattr("paygate_lab.cli.SECRET_FILE", secret_file)
+
+    first = resolve_serve_secret(None)
+    assert len(first) == 64
+    assert secret_file.read_text(encoding="utf-8").strip() == first
+    assert "generated a new webhook secret" in capsys.readouterr().err
+
+    second = resolve_serve_secret(None)
+    assert second == first
+    assert "persisted webhook secret" in capsys.readouterr().err
+
+
+def test_serve_secret_resolution_prefers_flag_then_environment(monkeypatch, tmp_path):
+    from paygate_lab.cli import resolve_serve_secret
+
+    monkeypatch.setattr("paygate_lab.cli.SECRET_FILE", tmp_path / "unused.secret")
+    monkeypatch.setenv("PAYGATE_SECRET", "env-secret")
+    assert resolve_serve_secret("flag-secret") == "flag-secret"
+    assert resolve_serve_secret(None) == "env-secret"
